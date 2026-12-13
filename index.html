@@ -2,64 +2,70 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meus efeitos LED</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>LED Control</title>
 <style>
-  body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px;max-width:480px}
-  h1{font-size:1.3rem}
-  button{font-size:1rem;padding:12px;margin:4px 0;width:100%;border:0;border-radius:10px;background:#333;color:#fff}
-  button.on{background:#2a7}
-  label{display:block;margin-top:12px}
-  input[type=range],input[type=color]{width:100%}
-  .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  #log{font:12px monospace;color:#8a8;white-space:pre-wrap;max-height:120px;overflow:auto;margin-top:12px}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:#2b3038;color:#fff;font-family:system-ui,-apple-system,sans-serif;
+       min-height:100vh;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;justify-content:center;height:56px;font-size:1.25rem;font-weight:600;position:relative}
+  header small{position:absolute;right:12px;font-size:.7rem;color:#7a818c;font-weight:400}
+  #grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:4px}
+  .scene{aspect-ratio:1;border:2px solid #ffffff40;border-radius:2px;display:flex;flex-direction:column;
+         align-items:center;justify-content:center;text-align:center;font-size:.72rem;line-height:1.15;
+         padding:3px;cursor:pointer;text-shadow:0 1px 2px #0009;position:relative;user-select:none}
+  .scene b{font-size:1.05rem;font-weight:500}
+  .scene.sel{border:5px solid #fff;box-shadow:inset 0 0 0 2px #fff}
+  .scene.sel::after{content:"";position:absolute;inset:-5px;border:2px dotted #c3f}
+  .scene:active{filter:brightness(1.25)}
+  .empty{aspect-ratio:1;border:2px dashed #ffffff18;border-radius:2px}
+  .bar{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 4px 4px}
+  button{font-size:1rem;font-weight:600;padding:16px 8px;border:0;border-radius:10px;color:#fff;background:#444b55}
+  #blackout{background:#000;border:2px solid #555}
+  #blackout.on{border-color:#fff}
+  #connect.on{background:#1f8f5f}
+  #log{font:11px ui-monospace,monospace;color:#8c9;white-space:pre-wrap;max-height:90px;overflow:auto;padding:8px 6px}
 </style>
 </head>
 <body>
-<h1>Meus efeitos LED <small style="color:#666">v4</small></h1>
-<button id="connect">Conectar na fita</button>
-<div class="row">
-  <button data-cmd="0xAA">Ligar</button>
-  <button data-cmd="0xBB">Desligar</button>
+<header>LED Control <small>v5</small></header>
+<div id="grid"></div>
+<div class="bar">
+  <button id="blackout">BLACK OUT</button>
+  <button id="connect">Conectar</button>
 </div>
-<label>Cor fixa <input type="color" id="color" value="#ff0050"></label>
-<label>Brilho <input type="range" id="bright" min="0" max="100" value="80"></label>
-<label>Efeito embutido nº <input type="range" id="mode" min="1" max="180" value="1"> <span id="modeN">1</span></label>
-<h2 style="font-size:1.1rem">Efeitos próprios</h2>
-<div class="row">
-  <button data-fx="breathe">Respiração</button>
-  <button data-fx="rainbow">Arco-íris</button>
-  <button data-fx="strobe">Estrobo</button>
-  <button data-fx="fire">Fogo</button>
-</div>
-<button data-fx="stop">Parar efeito</button>
-<label>Velocidade do efeito <input type="range" id="fxspeed" min="1" max="100" value="40"></label>
-
-<h2 style="font-size:1.1rem">Música (microfone da controladora)</h2>
-<label>Sensibilidade do microfone <input type="range" id="gain" min="0" max="100" value="50"></label>
-<h3 style="font-size:1rem;margin-bottom:0">Fita</h3>
-<label>Modo de música nº <span id="stripN">1</span> <input type="range" id="strip" min="1" max="18" value="1"></label>
-<label>Cor <input type="color" id="stripColor" value="#00aaff"></label>
-<div class="row">
-  <button id="stripAuto">Troca automática: desligada</button>
-  <button data-fx="musicRainbow">Arco-íris na música</button>
-</div>
-<h3 style="font-size:1rem;margin-bottom:0">Tela (equalizador)</h3>
-<label>Modo de tela nº <span id="screenN">1</span> <input type="range" id="screen" min="1" max="30" value="1"></label>
-<div class="row">
-  <label style="margin-top:4px">Cor da coluna <input type="color" id="colColor" value="#00ff66"></label>
-  <label style="margin-top:4px">Cor do ponto <input type="color" id="dotColor" value="#ff2200"></label>
-</div>
-<button id="screenAuto">Troca automática: desligada</button>
 <div id="log"></div>
 
 <script>
-// UUIDs completos (alguns navegadores iOS não aceitam a forma curta 0xffe0)
-const SERVICE = '0000ffe0-0000-1000-8000-00805f9b34fb', CHAR = '0000ffe1-0000-1000-8000-00805f9b34fb';
-let ch = null, busy = false, fx = null, key = null;
-const log = m => { const el = document.getElementById('log'); el.textContent = m + '\n' + el.textContent.slice(0, 2000); };
-const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
+// Cenas = efeitos internos da controladora (rodam nela mesma, então continuam com o Bluefy minimizado).
+// mode = número enviado no comando 0x08. Numeração inferida da lista de nomes do app (a confirmar na fita).
+const RED = '#ff1010', YEL = '#ffd000';
+const SCENES = [
+  { mode: 5,   name: 'Meteoro',          bg: RED },
+  { mode: 12,  name: 'Onda',             bg: RED },
+  { mode: 23,  name: 'Barra',            bg: RED },
+  { mode: 35,  name: 'Falhas',           bg: RED },
+  { mode: 42,  name: 'Perseguição',      bg: RED },
+  { mode: 57,  name: 'Respiração',       bg: RED },
+  { mode: 114, name: 'Pisca',            bg: RED },
+  { mode: 69,  name: 'Fluxo amarelo',    bg: `linear-gradient(135deg,${RED} 50%,${YEL} 50%)` },
+  { mode: 80,  name: 'Meteoro amarelo',  bg: `linear-gradient(135deg,${YEL} 45%,${RED} 55%)` },
+  { mode: 98,  name: 'Onda amarela',     bg: `linear-gradient(180deg,${RED},${YEL},${RED})` },
+];
+const COLS = 5, ROWS = 5;
 
+// ---------- Bluetooth (protocolo da controladora: 4 bytes [p1,p2,p3,CMD] na característica FFE1)
+const SERVICE = '0000ffe0-0000-1000-8000-00805f9b34fb', CHAR = '0000ffe1-0000-1000-8000-00805f9b34fb';
+const CMD = { ON: 0xAA, OFF: 0xBB, CHECK: 0x01, MODE: 0x08 };
+let ch = null, dev = null, busy = false, key = null;
+const $ = id => document.getElementById(id);
+const log = m => { $('log').textContent = m + '\n' + $('log').textContent.slice(0, 1500); };
+const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
+function errText(e) {
+  if (e == null) return 'erro vazio';
+  if (typeof e === 'string') return e;
+  return [e.name, e.message, e.code].filter(x => x !== undefined && x !== '').join(' / ') || String(e);
+}
 function rand3() {
   const b = crypto.getRandomValues(new Uint8Array(3));
   for (let i = 0; i < 3; i++) if (b[i] === 0x83 || b[i] === 0x38) b[i] = (b[i] + 1) & 255;
@@ -70,122 +76,86 @@ function packet(cmd, ...p) {
   p.slice(0, 3).forEach((v, i) => b[i] = v & 255);
   return new Uint8Array([b[0], b[1], b[2], cmd]);
 }
-// wait=false: quadro de animação (descarta se a escrita anterior não terminou)
-// wait=true : comando do usuário (espera a vez, nunca descarta)
-async function send(pkt, wait = false) {
-  if (!ch) return log('não conectado');
-  if (busy && !wait) return false;
+async function send(pkt) {
+  if (!ch) { log('não conectado — toque em Conectar'); return false; }
   while (busy) await new Promise(r => setTimeout(r, 10));
   busy = true;
-  try {
-    if (ch.writeValueWithResponse) await ch.writeValueWithResponse(pkt); else await ch.writeValue(pkt);
-  } catch (e) { log('erro ao enviar: ' + errText(e)); }
-  busy = false; return true;
-}
-function errText(e) {
-  if (e == null) return 'erro vazio';
-  if (typeof e === 'string') return e;
-  return [e.name, e.message, e.code].filter(x => x !== undefined && x !== '').join(' / ') || String(e) || JSON.stringify(e);
+  try { if (ch.writeValueWithResponse) await ch.writeValueWithResponse(pkt); else await ch.writeValue(pkt); }
+  catch (e) { log('erro ao enviar: ' + errText(e)); }
+  busy = false;
+  await new Promise(r => setTimeout(r, 80));   // o app original espera 80 ms entre comandos
+  return true;
 }
 
 let step = '';
-document.getElementById('connect').onclick = async () => {
+$('connect').onclick = async () => {
   try {
     step = 'navegador'; if (!navigator.bluetooth) throw 'este navegador não tem Web Bluetooth — use o Bluefy';
-    step = 'escolher aparelho';
-    let dev;
-    try {
-      // como o app original: lista TODOS os aparelhos BLE; a controladora nem sempre anuncia o serviço FFE0
-      dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] });
-    } catch (e1) {
-      log('lista completa falhou (' + errText(e1) + '), tentando só controladoras FFE0...');
-      dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
-    }
+    step = 'escolher controladora';
+    try { dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] }); }
+    catch (e1) { log('lista completa falhou (' + errText(e1) + '), tentando filtro FFE0...');
+                 dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] }); }
     step = 'conectar'; log('conectando em ' + (dev.name || dev.id) + '...');
     const gatt = await dev.gatt.connect();
     step = 'achar serviço FFE0';
     let svc;
     try { svc = await gatt.getPrimaryService(SERVICE); }
-    catch (e) { gatt.disconnect(); throw 'esse aparelho não tem o serviço FFE0 — não é a controladora, escolha outro (' + errText(e) + ')'; }
+    catch (e) { gatt.disconnect(); throw 'esse aparelho não é a controladora (sem serviço FFE0), escolha outro'; }
     step = 'achar característica FFE1';
     ch = await svc.getCharacteristic(CHAR);
-    step = 'ligar notificações';
     try { await ch.startNotifications(); } catch (e) { log('aviso: notificações falharam (' + errText(e) + ')'); }
-    step = 'aperto de mão';
     ch.addEventListener('characteristicvaluechanged', e => {
       const d = new Uint8Array(e.target.value.buffer);
       log('<- ' + hex(d) + (d.length === 15 && d[0] === key ? '  (check ok)' : ''));
     });
+    step = 'aperto de mão';
     const [a, b, c] = rand3();
     key = (((c >> 2) & 0x3f) | ((b << 1) & 0x82) | a) & 255;
-    await send(new Uint8Array([a, b, c, 0x01]));   // CHECK_DEVICE
-    document.getElementById('connect').classList.add('on');
-    document.getElementById('connect').textContent = 'Conectado: ' + (dev.name || 'fita');
-    dev.addEventListener('gattserverdisconnected', () => { ch = null; log('desconectado'); });
+    await send(new Uint8Array([a, b, c, CMD.CHECK]));
+    $('connect').classList.add('on');
+    $('connect').textContent = '✓ ' + (dev.name || 'Conectado');
+    dev.addEventListener('gattserverdisconnected', () => {
+      ch = null; $('connect').classList.remove('on'); $('connect').textContent = 'Conectar'; log('desconectado');
+    });
   } catch (e) { log('falha na etapa "' + step + '": ' + errText(e)); }
 };
 
-const $ = id => document.getElementById(id);
-document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send(packet(+b.dataset.cmd), true));
-const rgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
-const pct = v => v * 255 / 100 | 0;
-$('color').oninput = e => { stopFx(); send(packet(0x0C, ...rgb(e.target.value))); };
-$('color').onchange = e => send(packet(0x0C, ...rgb(e.target.value)), true);
-$('bright').onchange = e => send(packet(0x0A, pct(e.target.value)), true);
-$('mode').oninput = e => $('modeN').textContent = e.target.value;
-$('mode').onchange = e => { stopFx(); send(packet(0x08, +e.target.value), true); };
-
-// ---- música: quem escuta é o microfone da controladora; aqui só escolhemos modo e ajustes
-$('gain').onchange = e => send(packet(0x13, pct(e.target.value)), true);
-$('strip').oninput = e => $('stripN').textContent = e.target.value;
-$('strip').onchange = e => { stopFx(); send(packet(0x08, 190 + (+e.target.value) - 1), true); };   // 190..207
-$('stripColor').oninput = e => { if (fxName === 'musicRainbow') stopFx(); send(packet(0x0E, ...rgb(e.target.value))); };
-$('stripColor').onchange = e => send(packet(0x0E, ...rgb(e.target.value)), true);
-$('screen').oninput = e => $('screenN').textContent = e.target.value;
-$('screen').onchange = e => { stopFx(); send(packet(0x08, 220 + (+e.target.value) - 1), true); };  // 220..249
-$('colColor').onchange = e => send(packet(0x10, ...rgb(e.target.value)), true);
-$('dotColor').onchange = e => send(packet(0x11, ...rgb(e.target.value)), true);
-function toggle(btnId, cmd) {
-  let on = false;
-  $(btnId).onclick = () => {
-    on = !on;
-    $(btnId).classList.toggle('on', on);
-    $(btnId).textContent = 'Troca automática: ' + (on ? 'ligada' : 'desligada');
-    send(packet(cmd, on ? 1 : 0), true);
-  };
+// ---------- grade de cenas
+// localStorage pode falhar (modo privado / página local): nesse caso só não lembra a cena
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const saved = store.get('scene');
+let current = saved === null ? -1 : +saved;   // última cena escolhida (só para destacar o quadrado)
+function render() {
+  const g = $('grid'); g.innerHTML = '';
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const s = SCENES[i];
+    const el = document.createElement('div');
+    if (!s) { el.className = 'empty'; g.appendChild(el); continue; }
+    el.className = 'scene' + (i === current ? ' sel' : '');
+    el.style.background = s.bg;
+    el.innerHTML = `<b>${i + 1}</b>${s.name}`;
+    el.onclick = () => playScene(i);
+    g.appendChild(el);
+  }
 }
-toggle('stripAuto', 0x0F);
-toggle('screenAuto', 0x12);
-
-// ---- efeitos próprios: a fita só aceita UMA cor por vez, então animamos a cor da fita inteira
-function hsv(h, s, v) {
-  const f = n => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
-  return [f(5), f(3), f(1)].map(x => x * 255 | 0);
+async function playScene(i) {
+  current = i; store.set('scene', i);
+  $('blackout').classList.remove('on');
+  render();
+  await send(packet(CMD.ON));
+  await send(packet(CMD.MODE, SCENES[i].mode));
+  log('cena ' + (i + 1) + ' → modo ' + SCENES[i].mode);
 }
-const effects = {
-  breathe: t => { const [r, g, b] = rgb(document.getElementById('color').value); const k = 0.1 + 0.9 * (0.5 + 0.5 * Math.sin(t * 2)); return [r * k, g * k, b * k]; },
-  rainbow: t => hsv((t / 8) % 1, 1, 1),
-  strobe:  t => (Math.floor(t * 8) % 2) ? [255, 255, 255] : [0, 0, 0],
-  fire:    t => { const k = 0.55 + 0.45 * Math.random(); return [255 * k, 70 * k * Math.random(), 0]; },
-  // a controladora continua reagindo ao som; nós só giramos a cor do efeito de música (0x0E)
-  musicRainbow: t => hsv((t / 12) % 1, 1, 1),
+$('blackout').onclick = async () => {
+  current = -1; store.set('scene', -1);
+  $('blackout').classList.add('on');
+  render();
+  await send(packet(CMD.OFF));
+  log('black out');
 };
-const effectCmd = { musicRainbow: 0x0E };   // os outros mudam a cor fixa (0x0C)
-let fxName = null;
-function stopFx() { if (fx) { cancelAnimationFrame(fx); fx = null; } fxName = null; }
-document.querySelectorAll('[data-fx]').forEach(b => b.onclick = async () => {
-  stopFx(); if (b.dataset.fx === 'stop') return;
-  const name = b.dataset.fx, fn = effects[name], cmd = effectCmd[name] || 0x0C, t0 = performance.now();
-  if (name === 'musicRainbow') await send(packet(0x08, 190 + (+$('strip').value) - 1), true);  // garante um modo de música
-  fxName = name;
-  const loop = () => {
-    const sp = $('fxspeed').value / 40;
-    send(packet(cmd, ...fn((performance.now() - t0) / 1000 * sp)));
-    fx = requestAnimationFrame(loop);
-  };
-  loop();
-});
-if (!navigator.bluetooth) log('Este navegador não tem Web Bluetooth. No iPhone use o app Bluefy; no PC use Chrome ou Edge.');
+render();
+if (!navigator.bluetooth) log('Este navegador não tem Web Bluetooth. No iPhone use o Bluefy.');
 </script>
 </body>
 </html>
