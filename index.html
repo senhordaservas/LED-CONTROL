@@ -16,7 +16,7 @@
 </style>
 </head>
 <body>
-<h1>Meus efeitos LED <small style="color:#666">v3</small></h1>
+<h1>Meus efeitos LED <small style="color:#666">v4</small></h1>
 <button id="connect">Conectar na fita</button>
 <div class="row">
   <button data-cmd="0xAA">Ligar</button>
@@ -34,6 +34,23 @@
 </div>
 <button data-fx="stop">Parar efeito</button>
 <label>Velocidade do efeito <input type="range" id="fxspeed" min="1" max="100" value="40"></label>
+
+<h2 style="font-size:1.1rem">Música (microfone da controladora)</h2>
+<label>Sensibilidade do microfone <input type="range" id="gain" min="0" max="100" value="50"></label>
+<h3 style="font-size:1rem;margin-bottom:0">Fita</h3>
+<label>Modo de música nº <span id="stripN">1</span> <input type="range" id="strip" min="1" max="18" value="1"></label>
+<label>Cor <input type="color" id="stripColor" value="#00aaff"></label>
+<div class="row">
+  <button id="stripAuto">Troca automática: desligada</button>
+  <button data-fx="musicRainbow">Arco-íris na música</button>
+</div>
+<h3 style="font-size:1rem;margin-bottom:0">Tela (equalizador)</h3>
+<label>Modo de tela nº <span id="screenN">1</span> <input type="range" id="screen" min="1" max="30" value="1"></label>
+<div class="row">
+  <label style="margin-top:4px">Cor da coluna <input type="color" id="colColor" value="#00ff66"></label>
+  <label style="margin-top:4px">Cor do ponto <input type="color" id="dotColor" value="#ff2200"></label>
+</div>
+<button id="screenAuto">Troca automática: desligada</button>
 <div id="log"></div>
 
 <script>
@@ -53,9 +70,12 @@ function packet(cmd, ...p) {
   p.slice(0, 3).forEach((v, i) => b[i] = v & 255);
   return new Uint8Array([b[0], b[1], b[2], cmd]);
 }
-async function send(pkt) {
+// wait=false: quadro de animação (descarta se a escrita anterior não terminou)
+// wait=true : comando do usuário (espera a vez, nunca descarta)
+async function send(pkt, wait = false) {
   if (!ch) return log('não conectado');
-  if (busy) return false;           // descarta quadro se a escrita anterior não terminou
+  if (busy && !wait) return false;
+  while (busy) await new Promise(r => setTimeout(r, 10));
   busy = true;
   try {
     if (ch.writeValueWithResponse) await ch.writeValueWithResponse(pkt); else await ch.writeValue(pkt);
@@ -105,12 +125,37 @@ document.getElementById('connect').onclick = async () => {
   } catch (e) { log('falha na etapa "' + step + '": ' + errText(e)); }
 };
 
-document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send(packet(+b.dataset.cmd)));
+const $ = id => document.getElementById(id);
+document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send(packet(+b.dataset.cmd), true));
 const rgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
-document.getElementById('color').oninput = e => { stopFx(); send(packet(0x0C, ...rgb(e.target.value))); };
-document.getElementById('bright').onchange = e => send(packet(0x0A, e.target.value * 255 / 100 | 0));
-document.getElementById('mode').oninput = e => document.getElementById('modeN').textContent = e.target.value;
-document.getElementById('mode').onchange = e => { stopFx(); send(packet(0x08, +e.target.value)); };
+const pct = v => v * 255 / 100 | 0;
+$('color').oninput = e => { stopFx(); send(packet(0x0C, ...rgb(e.target.value))); };
+$('color').onchange = e => send(packet(0x0C, ...rgb(e.target.value)), true);
+$('bright').onchange = e => send(packet(0x0A, pct(e.target.value)), true);
+$('mode').oninput = e => $('modeN').textContent = e.target.value;
+$('mode').onchange = e => { stopFx(); send(packet(0x08, +e.target.value), true); };
+
+// ---- música: quem escuta é o microfone da controladora; aqui só escolhemos modo e ajustes
+$('gain').onchange = e => send(packet(0x13, pct(e.target.value)), true);
+$('strip').oninput = e => $('stripN').textContent = e.target.value;
+$('strip').onchange = e => { stopFx(); send(packet(0x08, 190 + (+e.target.value) - 1), true); };   // 190..207
+$('stripColor').oninput = e => { if (fxName === 'musicRainbow') stopFx(); send(packet(0x0E, ...rgb(e.target.value))); };
+$('stripColor').onchange = e => send(packet(0x0E, ...rgb(e.target.value)), true);
+$('screen').oninput = e => $('screenN').textContent = e.target.value;
+$('screen').onchange = e => { stopFx(); send(packet(0x08, 220 + (+e.target.value) - 1), true); };  // 220..249
+$('colColor').onchange = e => send(packet(0x10, ...rgb(e.target.value)), true);
+$('dotColor').onchange = e => send(packet(0x11, ...rgb(e.target.value)), true);
+function toggle(btnId, cmd) {
+  let on = false;
+  $(btnId).onclick = () => {
+    on = !on;
+    $(btnId).classList.toggle('on', on);
+    $(btnId).textContent = 'Troca automática: ' + (on ? 'ligada' : 'desligada');
+    send(packet(cmd, on ? 1 : 0), true);
+  };
+}
+toggle('stripAuto', 0x0F);
+toggle('screenAuto', 0x12);
 
 // ---- efeitos próprios: a fita só aceita UMA cor por vez, então animamos a cor da fita inteira
 function hsv(h, s, v) {
@@ -122,14 +167,20 @@ const effects = {
   rainbow: t => hsv((t / 8) % 1, 1, 1),
   strobe:  t => (Math.floor(t * 8) % 2) ? [255, 255, 255] : [0, 0, 0],
   fire:    t => { const k = 0.55 + 0.45 * Math.random(); return [255 * k, 70 * k * Math.random(), 0]; },
+  // a controladora continua reagindo ao som; nós só giramos a cor do efeito de música (0x0E)
+  musicRainbow: t => hsv((t / 12) % 1, 1, 1),
 };
-function stopFx() { if (fx) { cancelAnimationFrame(fx); fx = null; } }
-document.querySelectorAll('[data-fx]').forEach(b => b.onclick = () => {
+const effectCmd = { musicRainbow: 0x0E };   // os outros mudam a cor fixa (0x0C)
+let fxName = null;
+function stopFx() { if (fx) { cancelAnimationFrame(fx); fx = null; } fxName = null; }
+document.querySelectorAll('[data-fx]').forEach(b => b.onclick = async () => {
   stopFx(); if (b.dataset.fx === 'stop') return;
-  const fn = effects[b.dataset.fx]; const t0 = performance.now();
+  const name = b.dataset.fx, fn = effects[name], cmd = effectCmd[name] || 0x0C, t0 = performance.now();
+  if (name === 'musicRainbow') await send(packet(0x08, 190 + (+$('strip').value) - 1), true);  // garante um modo de música
+  fxName = name;
   const loop = () => {
-    const sp = document.getElementById('fxspeed').value / 40;
-    send(packet(0x0C, ...fn((performance.now() - t0) / 1000 * sp)));
+    const sp = $('fxspeed').value / 40;
+    send(packet(cmd, ...fn((performance.now() - t0) / 1000 * sp)));
     fx = requestAnimationFrame(loop);
   };
   loop();
