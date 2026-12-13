@@ -24,15 +24,28 @@
   #blackout{background:#000;border:2px solid #555}
   #blackout.on{border-color:#fff}
   #connect.on{background:#1f8f5f}
+  .cfgBtn{display:block;width:calc(100% - 8px);margin:8px 4px 0;padding:12px;font-size:.9rem;font-weight:500;background:#363c45}
+  #cfg{margin:6px 4px 0;padding:10px;background:#363c45;border-radius:10px}
+  #cfg label{display:block;margin-bottom:10px;font-size:.9rem}
+  #cfg select{display:block;width:100%;margin-top:4px;padding:10px;font-size:1rem;border-radius:8px;border:0}
+  #cfg button{width:100%;background:#1f6fbf}
+  .hint{font-size:.78rem;color:#aab;margin:8px 0 0}
   #log{font:11px ui-monospace,monospace;color:#8c9;white-space:pre-wrap;max-height:90px;overflow:auto;padding:8px 6px}
 </style>
 </head>
 <body>
-<header>LED Control <small>v5</small></header>
+<header>LED Control <small>v6</small></header>
 <div id="grid"></div>
 <div class="bar">
   <button id="blackout">BLACK OUT</button>
   <button id="connect">Conectar</button>
+</div>
+<button id="cfgBtn" class="cfgBtn">⚙ Fita: <span id="cfgNow">conecte para ler</span></button>
+<div id="cfg" hidden>
+  <label>Chip da fita <select id="ic"></select></label>
+  <label>Ordem das cores <select id="order"></select></label>
+  <button id="cfgSave">Salvar na controladora</button>
+  <p class="hint">Teste: toque em uma cena vermelha. Se a fita ficar verde ou azul, troque a ordem e salve de novo até ficar vermelha.</p>
 </div>
 <div id="log"></div>
 
@@ -56,7 +69,12 @@ const COLS = 5, ROWS = 5;
 
 // ---------- Bluetooth (protocolo da controladora: 4 bytes [p1,p2,p3,CMD] na característica FFE1)
 const SERVICE = '0000ffe0-0000-1000-8000-00805f9b34fb', CHAR = '0000ffe1-0000-1000-8000-00805f9b34fb';
-const CMD = { ON: 0xAA, OFF: 0xBB, CHECK: 0x01, MODE: 0x08 };
+const CMD = { ON: 0xAA, OFF: 0xBB, CHECK: 0x01, GET_INFO: 0x02, SET_ORDER: 0x04, SET_IC: 0x05, MODE: 0x08 };
+// listas na mesma ordem do app original (o índice é o valor enviado)
+const ORDERS = ['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR'];
+const ICS = ['SM16703', 'TM1804', 'UCS1903', 'WS2811', 'WS2801', 'SK6812', 'LPD6803', 'LPD8806', 'APA102', 'APA105',
+  'DMX512', 'TM1914', 'TM1913', 'P9813', 'INK1003', 'P943S', 'P9411', 'P9413', 'TX1812', 'TX1813', 'GS8206', 'GS8208',
+  'SK9822', 'TM1814', 'SK6812_RGBW', 'P9414', 'P9412'];
 let ch = null, dev = null, busy = false, key = null;
 const $ = id => document.getElementById(id);
 const log = m => { $('log').textContent = m + '\n' + $('log').textContent.slice(0, 1500); };
@@ -107,6 +125,7 @@ $('connect').onclick = async () => {
     ch.addEventListener('characteristicvaluechanged', e => {
       const d = new Uint8Array(e.target.value.buffer);
       log('<- ' + hex(d) + (d.length === 15 && d[0] === key ? '  (check ok)' : ''));
+      if (d.length === 15 && d[1] === 1) showStatus(d);
     });
     step = 'aperto de mão';
     const [a, b, c] = rand3();
@@ -154,6 +173,26 @@ $('blackout').onclick = async () => {
   await send(packet(CMD.OFF));
   log('black out');
 };
+// ---------- configuração da fita (chip + ordem das cores), igual à tela de ajustes do app original
+// Resposta de status tipo 1 (15 bytes): [chave, 1, ligada, ordem, chip, LEDs/seg, segs, modo, auto×3, veloc, brilho, branco, firmware]
+function showStatus(d) {
+  const order = d[3], ic = d[4];
+  $('cfgNow').textContent = (ICS[ic] || 'chip ' + ic) + ' · ' + (ORDERS[order] || 'ordem ' + order);
+  $('ic').value = ic; $('order').value = order;
+  log('controladora informa: chip ' + (ICS[ic] || ic) + ', ordem ' + (ORDERS[order] || order) + ', firmware ' + d[14]);
+}
+ICS.forEach((n, i) => $('ic').add(new Option(n, i)));
+ORDERS.forEach((n, i) => $('order').add(new Option(n, i)));
+$('ic').value = 3;   // WS2811
+$('cfgBtn').onclick = () => { $('cfg').hidden = !$('cfg').hidden; };
+$('cfgSave').onclick = async () => {
+  await send(packet(CMD.SET_IC, +$('ic').value));
+  await send(packet(CMD.SET_ORDER, +$('order').value));
+  $('cfgNow').textContent = ICS[$('ic').value] + ' · ' + ORDERS[$('order').value];
+  log('salvo: chip ' + ICS[$('ic').value] + ', ordem ' + ORDERS[$('order').value]);
+  if (current >= 0) await send(packet(CMD.MODE, SCENES[current].mode));   // reaplica a cena para ver o resultado
+};
+
 render();
 if (!navigator.bluetooth) log('Este navegador não tem Web Bluetooth. No iPhone use o Bluefy.');
 </script>
