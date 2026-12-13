@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meus efeitos LED</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px;max-width:480px}
+  h1{font-size:1.3rem}
+  button{font-size:1rem;padding:12px;margin:4px 0;width:100%;border:0;border-radius:10px;background:#333;color:#fff}
+  button.on{background:#2a7}
+  label{display:block;margin-top:12px}
+  input[type=range],input[type=color]{width:100%}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #log{font:12px monospace;color:#8a8;white-space:pre-wrap;max-height:120px;overflow:auto;margin-top:12px}
+</style>
+</head>
+<body>
+<h1>Meus efeitos LED</h1>
+<button id="connect">Conectar na fita</button>
+<div class="row">
+  <button data-cmd="0xAA">Ligar</button>
+  <button data-cmd="0xBB">Desligar</button>
+</div>
+<label>Cor fixa <input type="color" id="color" value="#ff0050"></label>
+<label>Brilho <input type="range" id="bright" min="0" max="100" value="80"></label>
+<label>Efeito embutido nº <input type="range" id="mode" min="1" max="180" value="1"> <span id="modeN">1</span></label>
+<h2 style="font-size:1.1rem">Efeitos próprios</h2>
+<div class="row">
+  <button data-fx="breathe">Respiração</button>
+  <button data-fx="rainbow">Arco-íris</button>
+  <button data-fx="strobe">Estrobo</button>
+  <button data-fx="fire">Fogo</button>
+</div>
+<button data-fx="stop">Parar efeito</button>
+<label>Velocidade do efeito <input type="range" id="fxspeed" min="1" max="100" value="40"></label>
+<div id="log"></div>
+
+<script>
+const SERVICE = 0xffe0, CHAR = 0xffe1;
+let ch = null, busy = false, fx = null, key = null;
+const log = m => { const el = document.getElementById('log'); el.textContent = m + '\n' + el.textContent.slice(0, 2000); };
+const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
+
+function rand3() {
+  const b = crypto.getRandomValues(new Uint8Array(3));
+  for (let i = 0; i < 3; i++) if (b[i] === 0x83 || b[i] === 0x38) b[i] = (b[i] + 1) & 255;
+  return b;
+}
+function packet(cmd, ...p) {
+  const b = rand3();
+  p.slice(0, 3).forEach((v, i) => b[i] = v & 255);
+  return new Uint8Array([b[0], b[1], b[2], cmd]);
+}
+async function send(pkt) {
+  if (!ch) return log('não conectado');
+  if (busy) return false;           // descarta quadro se a escrita anterior não terminou
+  busy = true;
+  try { await ch.writeValueWithResponse(pkt); } catch (e) { log('erro: ' + e.message); }
+  busy = false; return true;
+}
+
+document.getElementById('connect').onclick = async () => {
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    const gatt = await dev.gatt.connect();
+    ch = await (await gatt.getPrimaryService(SERVICE)).getCharacteristic(CHAR);
+    await ch.startNotifications();
+    ch.addEventListener('characteristicvaluechanged', e => {
+      const d = new Uint8Array(e.target.value.buffer);
+      log('<- ' + hex(d) + (d.length === 15 && d[0] === key ? '  (check ok)' : ''));
+    });
+    const [a, b, c] = rand3();
+    key = (((c >> 2) & 0x3f) | ((b << 1) & 0x82) | a) & 255;
+    await send(new Uint8Array([a, b, c, 0x01]));   // CHECK_DEVICE
+    document.getElementById('connect').classList.add('on');
+    document.getElementById('connect').textContent = 'Conectado: ' + (dev.name || 'fita');
+    dev.addEventListener('gattserverdisconnected', () => { ch = null; log('desconectado'); });
+  } catch (e) { log('falha: ' + e.message + (navigator.bluetooth ? '' : ' — use o navegador Bluefy no iPhone')); }
+};
+
+document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send(packet(+b.dataset.cmd)));
+const rgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
+document.getElementById('color').oninput = e => { stopFx(); send(packet(0x0C, ...rgb(e.target.value))); };
+document.getElementById('bright').onchange = e => send(packet(0x0A, e.target.value * 255 / 100 | 0));
+document.getElementById('mode').oninput = e => document.getElementById('modeN').textContent = e.target.value;
+document.getElementById('mode').onchange = e => { stopFx(); send(packet(0x08, +e.target.value)); };
+
+// ---- efeitos próprios: a fita só aceita UMA cor por vez, então animamos a cor da fita inteira
+function hsv(h, s, v) {
+  const f = n => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return [f(5), f(3), f(1)].map(x => x * 255 | 0);
+}
+const effects = {
+  breathe: t => { const [r, g, b] = rgb(document.getElementById('color').value); const k = 0.1 + 0.9 * (0.5 + 0.5 * Math.sin(t * 2)); return [r * k, g * k, b * k]; },
+  rainbow: t => hsv((t / 8) % 1, 1, 1),
+  strobe:  t => (Math.floor(t * 8) % 2) ? [255, 255, 255] : [0, 0, 0],
+  fire:    t => { const k = 0.55 + 0.45 * Math.random(); return [255 * k, 70 * k * Math.random(), 0]; },
+};
+function stopFx() { if (fx) { cancelAnimationFrame(fx); fx = null; } }
+document.querySelectorAll('[data-fx]').forEach(b => b.onclick = () => {
+  stopFx(); if (b.dataset.fx === 'stop') return;
+  const fn = effects[b.dataset.fx]; const t0 = performance.now();
+  const loop = () => {
+    const sp = document.getElementById('fxspeed').value / 40;
+    send(packet(0x0C, ...fn((performance.now() - t0) / 1000 * sp)));
+    fx = requestAnimationFrame(loop);
+  };
+  loop();
+});
+if (!navigator.bluetooth) log('Este navegador não tem Web Bluetooth. No iPhone use o app Bluefy; no PC use Chrome ou Edge.');
+</script>
+</body>
+</html>
