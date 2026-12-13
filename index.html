@@ -62,9 +62,14 @@ async function send(pkt) {
 
 document.getElementById('connect').onclick = async () => {
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    // como o app original: lista TODOS os aparelhos BLE; a controladora nem sempre anuncia o serviço FFE0
+    const dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] });
+    log('conectando em ' + (dev.name || dev.id) + '...');
     const gatt = await dev.gatt.connect();
-    ch = await (await gatt.getPrimaryService(SERVICE)).getCharacteristic(CHAR);
+    let svc;
+    try { svc = await gatt.getPrimaryService(SERVICE); }
+    catch (e) { gatt.disconnect(); throw new Error('esse aparelho não tem o serviço FFE0 — não é a controladora, escolha outro'); }
+    ch = await svc.getCharacteristic(CHAR);
     await ch.startNotifications();
     ch.addEventListener('characteristicvaluechanged', e => {
       const d = new Uint8Array(e.target.value.buffer);
