@@ -16,7 +16,7 @@
 </style>
 </head>
 <body>
-<h1>Meus efeitos LED</h1>
+<h1>Meus efeitos LED <small style="color:#666">v3</small></h1>
 <button id="connect">Conectar na fita</button>
 <div class="row">
   <button data-cmd="0xAA">Ligar</button>
@@ -37,7 +37,8 @@
 <div id="log"></div>
 
 <script>
-const SERVICE = 0xffe0, CHAR = 0xffe1;
+// UUIDs completos (alguns navegadores iOS não aceitam a forma curta 0xffe0)
+const SERVICE = '0000ffe0-0000-1000-8000-00805f9b34fb', CHAR = '0000ffe1-0000-1000-8000-00805f9b34fb';
 let ch = null, busy = false, fx = null, key = null;
 const log = m => { const el = document.getElementById('log'); el.textContent = m + '\n' + el.textContent.slice(0, 2000); };
 const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
@@ -56,21 +57,41 @@ async function send(pkt) {
   if (!ch) return log('não conectado');
   if (busy) return false;           // descarta quadro se a escrita anterior não terminou
   busy = true;
-  try { await ch.writeValueWithResponse(pkt); } catch (e) { log('erro: ' + e.message); }
+  try {
+    if (ch.writeValueWithResponse) await ch.writeValueWithResponse(pkt); else await ch.writeValue(pkt);
+  } catch (e) { log('erro ao enviar: ' + errText(e)); }
   busy = false; return true;
 }
+function errText(e) {
+  if (e == null) return 'erro vazio';
+  if (typeof e === 'string') return e;
+  return [e.name, e.message, e.code].filter(x => x !== undefined && x !== '').join(' / ') || String(e) || JSON.stringify(e);
+}
 
+let step = '';
 document.getElementById('connect').onclick = async () => {
   try {
-    // como o app original: lista TODOS os aparelhos BLE; a controladora nem sempre anuncia o serviço FFE0
-    const dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] });
-    log('conectando em ' + (dev.name || dev.id) + '...');
+    step = 'navegador'; if (!navigator.bluetooth) throw 'este navegador não tem Web Bluetooth — use o Bluefy';
+    step = 'escolher aparelho';
+    let dev;
+    try {
+      // como o app original: lista TODOS os aparelhos BLE; a controladora nem sempre anuncia o serviço FFE0
+      dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] });
+    } catch (e1) {
+      log('lista completa falhou (' + errText(e1) + '), tentando só controladoras FFE0...');
+      dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    }
+    step = 'conectar'; log('conectando em ' + (dev.name || dev.id) + '...');
     const gatt = await dev.gatt.connect();
+    step = 'achar serviço FFE0';
     let svc;
     try { svc = await gatt.getPrimaryService(SERVICE); }
-    catch (e) { gatt.disconnect(); throw new Error('esse aparelho não tem o serviço FFE0 — não é a controladora, escolha outro'); }
+    catch (e) { gatt.disconnect(); throw 'esse aparelho não tem o serviço FFE0 — não é a controladora, escolha outro (' + errText(e) + ')'; }
+    step = 'achar característica FFE1';
     ch = await svc.getCharacteristic(CHAR);
-    await ch.startNotifications();
+    step = 'ligar notificações';
+    try { await ch.startNotifications(); } catch (e) { log('aviso: notificações falharam (' + errText(e) + ')'); }
+    step = 'aperto de mão';
     ch.addEventListener('characteristicvaluechanged', e => {
       const d = new Uint8Array(e.target.value.buffer);
       log('<- ' + hex(d) + (d.length === 15 && d[0] === key ? '  (check ok)' : ''));
@@ -81,7 +102,7 @@ document.getElementById('connect').onclick = async () => {
     document.getElementById('connect').classList.add('on');
     document.getElementById('connect').textContent = 'Conectado: ' + (dev.name || 'fita');
     dev.addEventListener('gattserverdisconnected', () => { ch = null; log('desconectado'); });
-  } catch (e) { log('falha: ' + e.message + (navigator.bluetooth ? '' : ' — use o navegador Bluefy no iPhone')); }
+  } catch (e) { log('falha na etapa "' + step + '": ' + errText(e)); }
 };
 
 document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send(packet(+b.dataset.cmd)));
